@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+*.onnx
+*.gguf
+*.pth
+models/
+outputs/
+# keep your selfies private: don't commit them
+selfies/
+*.jpg
+*.jpeg
+*.png
+!**/docs/*.png
