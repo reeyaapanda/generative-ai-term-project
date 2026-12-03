@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LM Team">
+<title>LM Team</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e3e6eb;
+          --solver:#2563eb; --checker:#9333ea; --judge:#d97706; --ok:#15803d; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#181b22; --text:#e7e9ee; --muted:#9aa1ad; --line:#2a2f3a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font: 16px/1.45 -apple-system, system-ui, sans-serif;
+         padding: max(16px, env(safe-area-inset-top)) 16px 40px; }
+  main { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  textarea { width: 100%; min-height: 84px; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--line);
+             background: var(--bg); color: var(--text); resize: vertical; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+  .chip { font-size: 13px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button.main { flex: 1 1 140px; font: 600 15px -apple-system, system-ui, sans-serif; padding: 12px; border-radius: 10px; border: 0; color: #fff; }
+  #solo { background: var(--solver); } #team { background: var(--checker); } #load { background: #374151; }
+  button:disabled { opacity: .45; }
+  #status { font-size: 13px; color: var(--muted); margin-top: 8px; white-space: pre-wrap; }
+  .msg { border-left: 4px solid var(--line); padding: 8px 10px; margin: 10px 0; background: var(--bg); border-radius: 0 10px 10px 0; }
+  .who { font-weight: 700; font-size: 14px; } .who small { font-weight: 400; color: var(--muted); }
+  .solver { border-color: var(--solver); } .solver .who { color: var(--solver); }
+  .checker { border-color: var(--checker); } .checker .who { color: var(--checker); }
+  .judge { border-color: var(--judge); } .judge .who { color: var(--judge); }
+  .ans { font-weight: 700; margin-top: 4px; }
+  details { margin-top: 4px; } summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+  pre { white-space: pre-wrap; word-wrap: break-word; font: 13px/1.4 ui-monospace, Menlo, monospace; margin: 6px 0 0; }
+  .final { font-size: 18px; font-weight: 700; padding: 10px 12px; border-radius: 10px; margin-top: 10px; }
+  .final.agree { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .final.alone { background: color-mix(in srgb, var(--solver) 12%, transparent); color: var(--solver); }
+  .note { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>LM Team 🤝</h1>
+  <div class="sub">Two small language models running <b>on this phone</b> (WebGPU in Safari). A tiny <b style="color:var(--solver)">solver</b> answers; a slightly bigger <b style="color:var(--checker)">checker</b> solves independently; if they disagree they discuss until they agree.</div>
+
+  <div class="card">
+    <textarea id="q">A pizza is cut into 8 slices. Sam eats 3 slices and Mia eats half of what is left. How many slices are left?</textarea>
+    <div class="chips" id="chips"></div>
+    <div class="row">
+      <button class="main" id="load">1. Load models</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="main" id="solo" disabled>Ask solver alone</button>
+      <button class="main" id="team" disabled>Ask the team</button>
+    </div>
+    <div id="status">Checking WebGPU…</div>
+  </div>
+
+  <div id="out"></div>
+  <p class="note">Models: Qwen2.5-0.5B-Instruct (solver) and Qwen2.5-1.5B-Instruct (checker), 4-bit, via WebLLM. First load downloads ~1.2 GB into Safari's storage; after that it works offline. Only one model is kept in memory at a time, so switching takes a few seconds.</p>
+</main>
+
+<script type="module">
+import * as webllm from "https://esm.run/@mlc-ai/web-llm@0.2.89";
+
+// ---------- the prompts (identical to the laptop prototype) ----------
+const SOLVE_SYS = "You are a careful math tutor. Solve the problem in short numbered steps. Finish with a last line: ANSWER: <number>";
+const RETRY = (q, a, b, work) => `Problem: ${q}\n\nYou answered ${a}. Another model solved it independently and got ${b}. Its work:\n${work}\n\n` +
+  "Re-check both solutions carefully step by step and decide which is right. Finish with a last line: ANSWER: <number>";
+const JUDGE_SYS = "You are the final judge. Two solutions to the same problem disagree. Check each step of both, " +
+  "explain in 1-2 sentences which one is right and why. Finish with a last line: ANSWER: <number>";
+
+const PRESETS = [
+  ["🍕 Pizza", "A pizza is cut into 8 slices. Sam eats 3 slices and Mia eats half of what is left. How many slices are left?"],
+  ["⚙️ Widgets", "If 5 machines make 5 widgets in 5 minutes, how many minutes do 100 machines need to make 100 widgets?"],
+  ["👧 Sisters", "I have 3 brothers. Each of my brothers has 2 sisters. I am a boy. How many sisters do I have?"],
+  ["🖊️ Pens", "A shop sells pens at 3 for $2. Maria buys 12 pens and pays with a $20 bill. How much change does she get?"],
+];
+
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $("status").textContent = t; };
+let SOLVER, CHECKER, engine = null, loaded = null;
+
+// ---------- pick model files the phone's GPU supports ----------
+async function pickModels() {
+  if (!navigator.gpu) throw new Error("This browser has no WebGPU. On iPhone you need iOS 26+ (Safari).");
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error("WebGPU is present but no GPU adapter was found.");
+  const q = adapter.features.has("shader-f16") ? "q4f16_1" : "q4f32_1";
+  SOLVER = `Qwen2.5-0.5B-Instruct-${q}-MLC`;
+  CHECKER = `Qwen2.5-1.5B-Instruct-${q}-MLC`;
+  return q;
+}
+
+// ---------- load / swap models: only one model in memory at a time ----------
+async function use(model) {
+  if (loaded === model) return;
+  status(`Loading ${short(model)}…`);
+  const cb = (p) => status(`${short(model)}: ${p.text}`);
+  const opts = { context_window_size: 2048 };
+  if (!engine) engine = await webllm.CreateMLCEngine(model, { initProgressCallback: cb }, opts);
+  else { engine.setInitProgressCallback(cb); await engine.reload(model, opts); }
+  loaded = model;
+}
+const short = (m) => m.replace("-Instruct", "").replace(/-q4f.*$/, "");
+
+// ---------- one chat call, streamed into a message bubble ----------
+async function ask(model, role, label, system, user) {
+  await use(model);
+  const box = bubble(role, label, short(model));
+  status(`${label} is thinking…`);
+  let text = "";
+  const chunks = await engine.chat.completions.create({
+    stream: true, temperature: 0, max_tokens: 500,
+    messages: [{ role: "system", content: system }, { role: "user", content: user }],
+  });
+  for await (const c of chunks) { text += c.choices[0]?.delta?.content || ""; box.pre.textContent = text; }
+  const a = finalNumber(text);
+  box.ans.textContent = `Answer: ${a}`;
+  return { text, a };
+}
+
+// ---------- read the final number out of a model's reply ----------
+const NUM = /-?\d+(?:[.:]\d+)?/;
+function finalNumber(t) {
+  t = t.replaceAll(",", "");
+  const boxed = [...t.matchAll(/\\boxed\{[^0-9-]*(-?\d+(?:[.:]\d+)?)/g)];
+  if (boxed.length) return boxed.at(-1)[1];
+  const low = t.toLowerCase(), i = low.lastIndexOf("answer");
+  if (i >= 0) { const m = low.slice(i, i + 120).match(NUM); if (m) return m[0]; }
+  const all = t.match(/-?\d+(?:[.:]\d+)?/g);
+  return all ? all.at(-1) : "?";
+}
+const same = (a, b) => !isNaN(parseFloat(a)) && Math.abs(parseFloat(a) - parseFloat(b)) < 1e-6;
+
+// ---------- UI helpers ----------
+function bubble(role, label, model) {
+  const d = document.createElement("div"); d.className = `msg ${role}`;
+  d.innerHTML = `<div class="who">${label} <small>(${model})</small></div><div class="ans">…</div>
+                 <details open><summary>reasoning</summary><pre></pre></details>`;
+  $("out").appendChild(d); d.scrollIntoView({ behavior: "smooth", block: "end" });
+  return { ans: d.querySelector(".ans"), pre: d.querySelector("pre") };
+}
+function finalBox(text, cls) {
+  const d = document.createElement("div"); d.className = `final ${cls}`; d.textContent = text;
+  $("out").appendChild(d); d.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+function header(text) {
+  $("out").innerHTML = ""; const h = document.createElement("div"); h.className = "card";
+  h.innerHTML = `<b>${text}</b><div class="note" style="margin-top:4px">${$("q").value.trim()}</div>`; $("out").appendChild(h);
+}
+const busy = (b) => { for (const id of ["solo", "team", "load"]) $(id).disabled = b || (id !== "load" && !engine); };
+
+// ---------- mode 1: the solver alone ----------
+async function solo() {
+  const q = $("q").value.trim(); header("Solver alone");
+  const s = await ask(SOLVER, "solver", "Solver", SOLVE_SYS, q);
+  finalBox(`Solver alone says: ${s.a}`, "alone"); status("Done.");
+}
+
+// ---------- mode 2: the team (solver + checker, then judge if needed) ----------
+async function team() {
+  const q = $("q").value.trim(); header("Team: solver + checker");
+  const t0 = performance.now();
+  let s = await ask(SOLVER, "solver", "Solver", SOLVE_SYS, q);
+  const c = await ask(CHECKER, "checker", "Checker (solves independently, without seeing the solver)", SOLVE_SYS, q);
+  let final;
+  if (same(s.a, c.a)) final = `✅ Both models agree: ${s.a}`;
+  else {
+    s = await ask(SOLVER, "solver", `Solver re-checks (it answered ${s.a}, checker got ${c.a})`, SOLVE_SYS, RETRY(q, s.a, c.a, c.text));
+    if (same(s.a, c.a)) final = `✅ After discussing, both agree: ${s.a}`;
+    else {
+      const j = await ask(CHECKER, "judge", "Judge (compares both solutions)", JUDGE_SYS, `Problem: ${q}\n\nSolution A:\n${s.text}\n\nSolution B:\n${c.text}`);
+      final = `⚖️ Still disagreed; judge decided: ${j.a}`;
+    }
+  }
+  finalBox(final, "agree"); status(`Done in ${((performance.now() - t0) / 1000).toFixed(0)} s.`);
+}
+
+// ---------- wire up ----------
+for (const [label, text] of PRESETS) {
+  const b = document.createElement("button"); b.className = "chip"; b.textContent = label;
+  b.onclick = () => { $("q").value = text; }; $("chips").appendChild(b);
+}
+const run = (fn) => async () => { busy(true); try { await fn(); } catch (e) { status("Error: " + (e.message || e)); console.error(e); } busy(false); };
+$("solo").onclick = run(solo);
+$("team").onclick = run(team);
+$("load").onclick = run(async () => {
+  await use(CHECKER); await use(SOLVER);   // downloads both (first time) and caches them
+  status("Both models are on this device. Pick a question and ask!");
+});
+try { const q = await pickModels(); status(`WebGPU OK (${q}). Tap "Load models" (first time downloads ~1.2 GB).`); }
+catch (e) { status(e.message); $("load").disabled = true; }
+</script>
+</body>
+</html>
