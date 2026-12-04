@@ -33,7 +33,7 @@ The solver alone answers **3** (it rounds halfway through and contradicts itself
 Laptop prototype result: team correct on 5/5 test questions; solver alone wrong on 3/5.
 
 ## How to run
-**On the iPhone (iOS 26+, Safari):** open the hosted page (link in the top-level README) → *Load models* (first time ~1.2 GB, needs Wi-Fi) → tap a preset → *Ask solver alone*, then *Ask the team*. Optional: Share → *Add to Home Screen* to open it like an app.
+**On the iPhone (iOS 26+, Safari):** open **https://reeyaapanda.github.io/lm-team/** (hosted with GitHub Pages from the public repo [reeyaapanda/lm-team](https://github.com/reeyaapanda/lm-team)) → *Load models* (first time ~1.2 GB, needs Wi-Fi) → tap a preset → *Ask solver alone*, then *Ask the team*. Optional: Share → *Add to Home Screen* to open it like an app.
 
 **On a laptop (Chrome/Safari with WebGPU):**
 ```bash
