@@ -16,3 +16,5 @@ selfies/
 
 # generated videos stay local (large, contain a stock watermark)
 *.mp4
+project5_voice_conversion/target_voice/
+*.wav
