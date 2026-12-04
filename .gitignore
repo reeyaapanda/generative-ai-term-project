@@ -13,3 +13,6 @@ selfies/
 *.jpeg
 *.png
 !**/docs/*.png
+
+# generated videos stay local (large, contain a stock watermark)
+*.mp4
