@@ -1,7 +1,9 @@
 """Project 1, part B: put my face into the generated video. Runs locally on the laptop (CPU).
 
 Usage:
-    python faceswap.py --video generated.mp4 --selfie selfies/me.jpg
+    python faceswap.py --video generated.mp4 --selfie IMG_0230.jpeg IMG_3435.jpeg IMG_5698.jpeg
+
+With several photos, their identity embeddings are averaged (a steadier "you" signal than one photo).
 
 Pretrained models (downloaded automatically the first time, into ./models):
   - buffalo_l (InsightFace): face detector (RetinaFace) + identity recognizer (ArcFace)
@@ -42,7 +44,7 @@ def biggest_face(faces):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--video", default="generated.mp4", help="video from the Colab notebook")
-    ap.add_argument("--selfie", required=True, help="front-facing photo of you")
+    ap.add_argument("--selfie", required=True, nargs="+", help="one or more photos of you (front-facing works best)")
     ap.add_argument("--out", default="outputs", help="folder for the results")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -50,13 +52,20 @@ def main():
     print("1) Loading pretrained face models...")
     app, swapper = load_models()
 
-    print("2) Reading my identity from the selfie...")
-    selfie = cv2.imread(args.selfie)
-    assert selfie is not None, f"Could not read {args.selfie}"
-    faces = app.get(selfie)
-    assert faces, "No face found in the selfie. Use a brighter, front-facing photo."
-    me = biggest_face(faces)
-    print(f"   found {len(faces)} face(s); identity = {me.normed_embedding.shape[0]} numbers")
+    print("2) Reading my identity from the photo(s)...")
+    mine = []
+    for path in args.selfie:
+        img = cv2.imread(path)
+        assert img is not None, f"Could not read {path}"
+        faces = app.get(img)
+        assert faces, f"No face found in {path}. Use a brighter, front-facing photo."
+        mine.append(biggest_face(faces))
+        print(f"   {path}: found {len(faces)} face(s)")
+    me = mine[0]  # the first photo's face object, carrying the averaged identity
+    if len(mine) > 1:
+        avg = np.mean([f.normed_embedding for f in mine], axis=0)
+        me["embedding"] = avg / np.linalg.norm(avg) * np.linalg.norm(me.embedding)
+    print(f"   identity = {me.normed_embedding.shape[0]} numbers (averaged over {len(mine)} photo(s))")
 
     print("3) Swapping the face in every frame...")
     reader = imageio.get_reader(args.video)
